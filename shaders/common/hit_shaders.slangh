@@ -1,0 +1,30 @@
+#pragma once
+#include "common/direct_lighting.slangh"
+
+[shader("miss")]
+void miss(inout HitPayload p)
+{
+    p.hitT = -1.0;
+}
+
+[shader("miss")]
+void shadowMiss(inout ShadowPayload p)
+{
+    p.hit = false;
+}
+
+[shader("closesthit")]
+void closestHit(inout HitPayload p, in BuiltInTriangleIntersectionAttributes attr)
+{
+    SurfaceHit s = fetchSurface(InstanceID(), PrimitiveIndex(), attr.barycentrics, ObjectToWorld3x4(),
+                                WorldRayOrigin(), WorldRayDirection(), RayTCurrent());
+    p.hitT = RayTCurrent();
+    p.position = s.position;
+    p.normal = s.normal;
+    p.geometricNormal = s.geometricNormal;
+    p.uv = s.uv;
+    p.materialIndex = s.materialIndex;
+    p.tangent = s.tangent;
+    p.bitangent = s.bitangent;
+    p.frontFace = s.frontFace;
+}

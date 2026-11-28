@@ -111,6 +111,67 @@ So the first comparison we'd want to make is **regular direct-light sampling vs.
 
 >The Cornell box is a good starting point for checking that the lighting math works. However, since it only has one area light, we'll probably need a scene with more lights to really show where ReSTIR helps. That's our proposed test plan, motivated by the many-light examples in the ReSTIR sources (Anagnostou, 2023; Bitterli et al., 2020).
 
+### First ReSTIR pass at a camera hit
+
+The ReSTIR ray-generation shader traces one camera ray per pixel. A miss returns the sky color and a front-facing emitter returns its emission. At the first non-emissive surface, it samples several points on emissive triangles, keeps one in a local reservoir, and tests that point with the existing shadow ray. A reservoir here is just the selected sample and the running sum of candidate weights. At that hit, rayGen calls `estimateEmissiveDirect(surface, frame, rng, candidateCount)` for the emissive-triangle contribution. [Slang implementation](shaders/integrators/restir_di.slang)
+
+<details>
+<summary>Original shader pseudocode</summary>
+
+```text
+// Arjun PsuedoCode ReStir
+// pick one light sample for the pixel and trace one shadow ray to it
+
+estimateEmissiveDirect(surface, frame, rng, candidateCount)
+    if frame.lightCount == 0 or candidateCount == 0: return black
+    origin = offsetRayOrigin(surface.position, surface.geometricNormal)
+    weightSum = 0
+    selected = none
+
+    repeat candidateCount times:
+        light = sampleLight(rng, frame.lightCount)
+        delta = light.position - origin
+        distanceSquared = dot(delta, delta)
+        if distanceSquared <= 1e-8 or light.pdfArea <= 0: continue
+        direction = delta / sqrt(distanceSquared)
+
+        surfaceCos = max(0, dot(surface.normal, direction))
+        lightCos = max(0, dot(light.normal, -direction))
+        f = bsdfEval(surface.bsdf, surface.normal, surface.wo, direction)
+        rgb = light.emission * f * surfaceCos * lightCos / distanceSquared
+        target = luminance(rgb)
+        if target <= 0: continue
+
+        weight = target / light.pdfArea
+        weightSum += weight
+        if nextRandom(rng) < weight / weightSum:
+            selected = { direction, distance: sqrt(distanceSquared), rgb, target }
+
+    if selected is none: return black
+    if !isVisible(origin, selected.direction, selected.distance * 0.999): return black
+    return selected.rgb * weightSum / (candidateCount * selected.target)
+```
+
+</details>
+
+**How did we get this point?** `sampleLight()` first picks a triangle. The renderer gives each triangle a probability proportional to its area times its average emitted luminance. It adds those probabilities into a cumulative distribution (CDF) so one random number can pick a triangle. It then picks a point uniformly on that triangle. The triangle has a probability (`pmf`), while the point has a probability density per unit area (`pdfArea = pmf / area`). A triangle picked half the time with an area of two square units gives a density of 0.25 per square unit. [Project light sampler](shaders/common/lights.slangh) · [PBRT on sampling light sources](https://www.pbr-book.org/3ed-2018/Light_Transport_I_Surface_Reflection/Sampling_Light_Sources)
+
+**How does a candidate enter the reservoir?** Estimate its RGB contribution at the hit using the emitted light, material response, two cosines and squared distance, with visibility deferred. Use the luminance of that RGB value as the scalar `target`. A candidate's weight is `target / pdfArea`. Add that weight to the running sum, then replace the current sample with probability `weight / weightSum`. Make a fresh random draw for each replacement decision. [Anagnostou's reservoir walkthrough](https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/)
+
+For one pixel, suppose three candidate points arrive in this order.
+
+| Point | pdfArea | Target | Weight | Running sum | Chance to replace | Example random draw | Kept |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| A | 0.50 | 0.50 | 1 | 1 | 1 | 0.42 | A |
+| B | 0.25 | 0.75 | 3 | 4 | 3/4 | 0.60 | B |
+| C | 0.50 | 1.00 | 2 | 6 | 2/6 | 0.80 | B |
+
+B survives this run. Across repeated draws with these same three candidates, their final selection probabilities are 1/6 for A, 3/6 for B and 2/6 for C.
+
+**How do we use the result?** Trace one shadow ray toward B. If it is blocked, this estimate is zero. If it is visible, multiply B's original RGB by `weightSum / (candidateCount * selected.target)`, here `6 / (3 * 0.75) = 8/3`. This corrects for favoring brighter candidates. Count every proposal, including zero-weight ones. If all weights are zero, return black. With one positive candidate the result reduces to the current estimator, `visible * rgb / pdfArea`. [Bitterli et al., original ReSTIR paper](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/)
+
+The shader build produces `integrators/restir_di.spv` with `rayGen` and the same `miss`, `shadowMiss` and `closestHit` entries as Monte Carlo. The Vulkan integration step is to select this module for the direct-light, accumulation-off comparison. The first pass only needs the reservoir during this pixel's shader invocation. Reusing it across frames would require persistent storage. For a first check in **Sponza → Many Lights**, use the same camera and compare one candidate against one ordinary light sample with zero bounces. The existing **ReSTIR comparison mode** sets those baseline controls. Then try several candidates with one shadow ray and check that the average brightness still agrees with a converged Monte Carlo reference.
+
 ## 6. References
 
 Anagnostou, K. (2023, December 17). _A gentler introduction to ReSTIR_. Interplay of Light. [https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/](https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/)

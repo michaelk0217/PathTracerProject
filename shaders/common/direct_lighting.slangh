@@ -1,0 +1,117 @@
+#pragma once
+#include "common/bsdf.slangh"
+#include "common/lights.slangh"
+
+struct HitPayload
+{
+    float  hitT; // < 0 => miss
+    float3 position;
+    float2 uv;
+    float3 normal;
+    float3 geometricNormal;
+    float3 tangent;
+    float3 bitangent;
+    uint materialIndex;
+    bool frontFace;
+};
+
+struct ShadowPayload
+{
+    bool hit;
+};
+
+struct Surface
+{
+    float3 position;
+    float3 normal;
+    float3 geometricNormal;
+    float3 wo;
+    BsdfParams bsdf;
+    float3 albedo;
+    float3 emission;
+    bool isLight;
+};
+
+Surface evaluateSurface(HitPayload p, FrameUniforms frame, float3 wo)
+{
+    GpuMaterial m = pc.materials[p.materialIndex];
+    Surface s;
+    s.position = p.position;
+    s.normal = p.normal;
+    s.geometricNormal = p.geometricNormal;
+    s.wo = wo;
+
+    float3 baseColor = m.baseColor;
+    if (m.baseColorTexture >= 0)
+    {
+        baseColor *= gTextures[NonUniformResourceIndex(m.baseColorTexture)].SampleLevel(p.uv, 0).rgb;
+    }
+
+    float roughness = m.roughness;
+    float metallic = m.metallic;
+    if (m.metallicRoughnessTexture >= 0)
+    {
+        float4 mr = gTextures[NonUniformResourceIndex(m.metallicRoughnessTexture)].SampleLevel(p.uv, 0);
+        roughness *= mr.g;
+        metallic *= mr.b;
+    }
+
+    s.normal = p.normal;
+    if (m.normalTexture >= 0 && dot(p.tangent, p.tangent) > 0.0)
+    {
+        float3 tn = gTextures[NonUniformResourceIndex(m.normalTexture)].SampleLevel(p.uv, 0).xyz * 2.0 - 1.0;
+        float3 mapped = normalize(p.tangent * tn.x + p.bitangent * tn.y + p.normal * tn.z);
+        if (dot(mapped, wo) > 0.0) s.normal = mapped; // cuz normal map can tilt away from viewer
+    }
+
+    s.bsdf.baseColor = baseColor;
+    s.bsdf.metallic = saturate(metallic);
+    s.bsdf.roughness = saturate(roughness);
+    s.albedo = baseColor;
+    s.emission = m.emission;
+    if (m.emissiveTexture >= 0)
+    {
+        s.emission *= gTextures[NonUniformResourceIndex(m.emissiveTexture)].SampleLevel(p.uv, 0).rgb;
+    }
+    // s.isLight = frame.lightMaterial >= 0 && p.materialIndex == uint(frame.lightMaterial);
+    s.isLight = any(m.emission > 0.0);
+
+    return s;
+}
+
+// check for a blocker between the surface and the light
+bool isVisible(float3 origin, float3 direction, float maxDistance)
+{
+    ShadowPayload sp;
+    sp.hit = true;
+    RayDesc r = makeRay(origin, direction, 0.0, maxDistance);
+    TraceRay(gTlas, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
+             0xFF, 0, 0, 1, r, sp);
+    return !sp.hit;
+}
+
+struct DirectLightSample
+{
+    float3 direction;
+    float distance;
+    float3 rgb;
+};
+
+// unoccluded light contribution per unit area
+DirectLightSample evaluateLightSample(Surface s, float3 origin, LightSample light)
+{
+    DirectLightSample candidate = {};
+    float3 toLight = light.position - origin;
+    float dist2 = dot(toLight, toLight);
+    if (dist2 <= 1e-8 || light.pdfArea <= 0.0) return candidate;
+
+    candidate.distance = sqrt(dist2);
+    candidate.direction = toLight / candidate.distance;
+    float cosSurface = dot(s.normal, candidate.direction);
+    float cosLight = dot(light.normal, -candidate.direction);
+    if (cosSurface <= 0.0 || cosLight <= 0.0) return candidate;
+
+    float3 f = bsdfEval(s.bsdf, s.normal, s.wo, candidate.direction);
+    candidate.rgb = f * light.emission * (cosSurface * cosLight / dist2);
+    return candidate;
+}

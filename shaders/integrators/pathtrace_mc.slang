@@ -1,130 +1,26 @@
-#include "common/bindings.slangh"
-#include "common/sampling.slangh"
-#include "common/bsdf.slangh"
-#include "common/lights.slangh"
-
-struct HitPayload
-{
-    float  hitT; // < 0 => miss
-    float3 position;
-    float2 uv;
-    float3 normal;
-    float3 geometricNormal;
-    float3 tangent;
-    float3 bitangent;
-    uint materialIndex;
-    bool frontFace;
-};
-
-struct ShadowPayload
-{
-    bool hit;
-};
-
+#include "common/direct_lighting.slangh"
 
 // Both panels face down into their scene
 static const float3 lightNormal = float3(0.0, -1.0, 0.0);
 
 static const uint kRussianRouletteStart = 3;
 
-struct Surface
-{
-    float3 position;
-    float3 normal;
-    float3 geometricNormal;
-    float3 wo;
-    BsdfParams bsdf;
-    float3 albedo;
-    float3 emission;
-    bool isLight;
-};
-
-Surface evaluateSurface(HitPayload p, FrameUniforms frame, float3 wo)
-{
-    GpuMaterial m = pc.materials[p.materialIndex];
-    Surface s;
-    s.position = p.position;
-    s.normal = p.normal;
-    s.geometricNormal = p.geometricNormal;
-    s.wo = wo;
-
-    float3 baseColor = m.baseColor;
-    if (m.baseColorTexture >= 0)
-    {
-        baseColor *= gTextures[NonUniformResourceIndex(m.baseColorTexture)].SampleLevel(p.uv, 0).rgb;
-    }
-
-    float roughness = m.roughness;
-    float metallic = m.metallic;
-    if (m.metallicRoughnessTexture >= 0)
-    {
-        float4 mr = gTextures[NonUniformResourceIndex(m.metallicRoughnessTexture)].SampleLevel(p.uv, 0);
-        roughness *= mr.g;
-        metallic *= mr.b;
-    }
-
-    s.normal = p.normal;
-    if (m.normalTexture >= 0 && dot(p.tangent, p.tangent) > 0.0)
-    {
-        float3 tn = gTextures[NonUniformResourceIndex(m.normalTexture)].SampleLevel(p.uv, 0).xyz * 2.0 - 1.0;
-        float3 mapped = normalize(p.tangent * tn.x + p.bitangent * tn.y + p.normal * tn.z);
-        if (dot(mapped, wo) > 0.0) s.normal = mapped; // cuz normal map can tilt away from viewer
-    }
-
-    s.bsdf.baseColor = baseColor;
-    s.bsdf.metallic = saturate(metallic);
-    s.bsdf.roughness = saturate(roughness);
-    s.albedo = baseColor;
-    s.emission = m.emission;
-    if (m.emissiveTexture >= 0)
-    {
-        s.emission *= gTextures[NonUniformResourceIndex(m.emissiveTexture)].SampleLevel(p.uv, 0).rgb;
-    }
-    // s.isLight = frame.lightMaterial >= 0 && p.materialIndex == uint(frame.lightMaterial);
-    s.isLight = any(m.emission > 0.0);
-
-    return s;
-}
-
-// for shadows
-// ret true if nothing blocks the origin + dir *maxDist
-bool isVisible(float3 origin, float3 direction, float maxDistance)
-{
-    ShadowPayload sp;
-    sp.hit = true;
-    RayDesc r = makeRay(origin, direction, 0.0, maxDistance);
-    TraceRay(gTlas, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-             0xFF, 0, 0, 1, r, sp);
-    return !sp.hit;
-}
-
 // integrating emissive triangles and refactoring sampleAreaLight
 // NEE over all emissive triangles: Lo = mean over samples of  f · Le · V · cosS · cosL / (r² · pdfArea)
 float3 sampleEmissiveLights(Surface s, inout uint rng, uint sampleCount, FrameUniforms frame)
 {
+    if (frame.lightCount == 0 || sampleCount == 0) return float3(0.0);
     float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
     float3 total = float3(0.0);
 
     for (uint i = 0; i < sampleCount; ++i)
     {
-        LightSample ls = sampleLight(rng, frame.lightCount);
-        if (ls.pdfArea <= 0.0) continue;
+        LightSample light = sampleLight(rng, frame.lightCount);
+        DirectLightSample candidate = evaluateLightSample(s, origin, light);
+        if (all(candidate.rgb <= 0.0)) continue;
 
-        float3 toLight = ls.position - origin;
-        float dist2 = dot(toLight, toLight);
-        if (dist2 <= 1e-8) continue;
-        float dist = sqrt(dist2);
-        float3 dir = toLight / dist;
-
-        float cosSurface = dot(s.normal, dir);
-        float cosLight = dot(ls.normal, -dir); // > 0: emitting side
-        if (cosSurface <= 0.0 || cosLight <= 0.0) continue;
-
-        float3 f = bsdfEval(s.bsdf, s.normal, s.wo, dir);
-        if (all(f <= 0.0)) continue; // skip the shadow ray if it cant contribute
-
-        if (isVisible(origin, dir, dist * 0.999))
-            total += f * ls.emission * (cosSurface * cosLight / (dist2 * ls.pdfArea));
+        if (isVisible(origin, candidate.direction, candidate.distance * 0.999))
+            total += candidate.rgb / light.pdfArea;
     }
     return total / float(sampleCount);
 }
@@ -346,30 +242,4 @@ void rayGen()
     gImages[kSlotAccumulation][pixel] = float4(result, 1.0);
 }
 
-[shader("miss")]
-void miss(inout HitPayload p)
-{
-    p.hitT = -1.0;
-}
-
-[shader("miss")]
-void shadowMiss(inout ShadowPayload p)
-{
-    p.hit = false;
-}
-
-[shader("closesthit")]
-void closestHit(inout HitPayload p, in BuiltInTriangleIntersectionAttributes attr)
-{
-    SurfaceHit s = fetchSurface(InstanceID(), PrimitiveIndex(), attr.barycentrics, ObjectToWorld3x4(),
-                                WorldRayOrigin(), WorldRayDirection(), RayTCurrent());
-    p.hitT = RayTCurrent();
-    p.position = s.position;
-    p.normal = s.normal;
-    p.geometricNormal = s.geometricNormal;
-    p.uv = s.uv;
-    p.materialIndex = s.materialIndex;
-    p.tangent = s.tangent;
-    p.bitangent = s.bitangent;
-    p.frontFace = s.frontFace;
-}
+#include "common/hit_shaders.slangh"
