@@ -39,7 +39,7 @@ namespace gltfload {
             for (size_t i = 0; i < gltfMesh.primitives.size(); i++) {
                 const tinygltf::Primitive& gltfPrim = gltfMesh.primitives[i];
                 GltfPrimitive p;
-                p.materialIndex = (gltfPrim.material < 0 ? 0 : gltfPrim.material);
+                p.materialIndex = (gltfPrim.material < 0 ? 0 : gltfPrim.material + 1);
                 if (gltfPrim.material < 0) p.materialIndex = 0; // first material should ALWAYS be a dummy mat
 
                 uint32_t currentNumIndices = 0;
@@ -236,13 +236,8 @@ namespace gltfload {
             }
             else { material.metallicRoughnessTexture = DUMMY_METALROUGH_TEX_INDEX; }
 
-            if (gltfMat.values.find("metallicFactor") != gltfMat.values.end()) {
-                material.metallic = (float)gltfMat.values["metallicFactor"].Factor();
-            }
-
-            if (gltfMat.values.find("roughnessFactor") != gltfMat.values.end()) {
-                material.roughness = (float)gltfMat.values["roughnessFactor"].Factor();
-            }
+            material.metallic = static_cast<float>(gltfMat.pbrMetallicRoughness.metallicFactor);
+            material.roughness = static_cast<float>(gltfMat.pbrMetallicRoughness.roughnessFactor);
 
             if (gltfMat.emissiveFactor.size() == 3)
             {

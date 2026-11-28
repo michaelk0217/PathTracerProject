@@ -7,7 +7,7 @@
 pt_add_slang_shaders(TARGET PathTracerShaders_Integrators
     SOURCES
         integrators/pathtrace_mc.slang
-        # integrators/restir_di.slang
+        integrators/restir_di.slang
     )           
 
 pt_add_slang_shaders(TARGET PathTracerShaders_Passes
