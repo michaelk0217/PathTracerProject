@@ -20,7 +20,9 @@ namespace
 {
 bool integratorSettingsChanged(const RenderSettings& a, const RenderSettings& b)
 {
-	return a.maxBounces != b.maxBounces || a.lightSampleCount != b.lightSampleCount || a.debugView != b.debugView || a.accumulate != b.accumulate;
+	return a.maxBounces != b.maxBounces || a.lightSampleCount != b.lightSampleCount || a.debugView != b.debugView || a.accumulate != b.accumulate
+		// added with ai
+		|| a.restir != b.restir;
 }
 }
 Renderer::Renderer(vk::Context& ctx, Extent2D extent, std::filesystem::path shaderDir, bool vsync)
@@ -69,9 +71,11 @@ Renderer::Renderer(vk::Context& ctx, Extent2D extent, std::filesystem::path shad
 	
 	m_tonemapPipeline = loadCompute("passes/tonemap.spv", "tonemap");
 	m_pathTracer = loadRayTracing("integrators/pathtrace_mc.spv");
+	m_restirDI = loadRayTracing("integrators/restir_di.spv");
 
 	PT_ASSERT(m_tonemapPipeline, "tonemap shaders missing: check if shader build succeeded");
 	PT_ASSERT(m_pathTracer.pipeline, "pathtrace_mc.spv missing: check if shader was built");
+	PT_ASSERT(m_restirDI.pipeline, "restir_di.spv missing: check if shader was built");
 }
 
 Renderer::~Renderer()
@@ -81,6 +85,8 @@ Renderer::~Renderer()
 	vkDestroyPipeline(m_ctx.device, m_tonemapPipeline, nullptr);
 	vkDestroyPipeline(m_ctx.device, m_pathTracer.pipeline, nullptr);
 	m_pathTracer.sbt.destroy();
+	vkDestroyPipeline(m_ctx.device, m_restirDI.pipeline, nullptr);
+	m_restirDI.sbt.destroy();
 	vkDestroyPipelineLayout(m_ctx.device, m_pipelineLayout, nullptr);
 
 	for (FrameData& f : m_frames)
@@ -144,7 +150,8 @@ vk::RayTracingPipeline Renderer::loadRayTracing(const char* spvPath)
 	return p;
 }
 
-void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, const RenderSettings& settings)
+// ai generated
+bool Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, const RenderSettings& settings)
 {
 	const float aspect = float(extent.width) / float(extent.height);
 	const mat4 viewInverse = glm::inverse(scene.camera.view());
@@ -162,6 +169,11 @@ void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 		m_resetAccumulation = false;
 	}
 
+	// ai generated
+	// Target lowered below current count: restart so the image holds exactly N frames.
+	if (settings.accumulate && settings.targetFrames > 0 && m_accumulatedFrames > settings.targetFrames)
+		m_accumulatedFrames = 0;
+
 	gpu::FrameUniforms u{};
 	u.viewInverse = viewInverse;
 	u.projInverse = glm::inverse(scene.camera.projection(aspect));
@@ -172,6 +184,7 @@ void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 	u.directionToSun = scene.directionToSun;
 	u.sunIrradiance = scene.sunIrradiance;
 	u.lightSampleCount = settings.lightSampleCount;
+	u.reSTIRCandidateCount = settings.reSTIRCandidateCount;
 	u.frameIndex = static_cast<u32>(m_frameNumber);
 	u.accumulatedFrames = m_accumulatedFrames;
 	u.skyRadiance = scene.skyRadiance;
@@ -179,7 +192,10 @@ void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 	u.tonemapper = settings.tonemapper;
 	f.uniforms.upload(&u, sizeof(u));
 
-	++m_accumulatedFrames;
+	// ai generated
+	const bool traceThisFrame = !accumulationDone(settings);
+	if (traceThisFrame) ++m_accumulatedFrames;
+	return traceThisFrame;
 }
 
 void Renderer::uploadImage(u32 slot, VkImageView view, VkSampler sampler) {
@@ -230,7 +246,8 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 
 	const Extent2D e = m_swapchain->extent();
 
-	writeFrameUniforms(f, scene, e, settings);
+	// ai generated
+	const bool traceThisFrame = writeFrameUniforms(f, scene, e, settings);
 
 	gpu::PushConstants pc{};
 	pc.frame = f.uniforms.address();
@@ -252,10 +269,18 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 	//vkCmdDispatch(f.cmd, gx, gy, 1);
 
 	m_accumulation.transition(f.cmd, vk::states::ComputeWrite);
-	vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pathTracer.pipeline);
-	vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
-	vkCmdTraceRaysKHR(f.cmd, &m_pathTracer.rayGenRegion, &m_pathTracer.missRegion, &m_pathTracer.hitRegion,
-		&m_pathTracer.callableRegion, e.width, e.height, 1);
+	// ai generated
+	// Skip tracing once the accumulation target is reached; tonemap still runs on the frozen image.
+	// (Put future ReSTIR passes inside this block too, so reservoirs don't advance while frozen.)
+	if (traceThisFrame)
+	{
+		const vk::RayTracingPipeline& rt = settings.restir ? m_restirDI : m_pathTracer;
+
+		vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, rt.pipeline);
+		vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
+		vkCmdTraceRaysKHR(f.cmd, &rt.rayGenRegion, &rt.missRegion, &rt.hitRegion,
+			&rt.callableRegion, e.width, e.height, 1);
+	}
 
 	m_accumulation.transition(f.cmd, kComputeRead);
 	m_display.transition(f.cmd, vk::states::ComputeWrite);

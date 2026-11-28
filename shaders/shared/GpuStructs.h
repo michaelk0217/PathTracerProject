@@ -36,8 +36,6 @@ namespace pt::gpu {
 PT_CONST uint kSlotAccumulation = 0;
 PT_CONST uint kSlotDisplay = 1;   // tonemapped output
 
-
-
 struct GpuVertex {
     float3 position;
     float3 normal;
@@ -88,6 +86,7 @@ struct FrameUniforms {
     float       exposure;
     int         lightCount;
     uint        lightSampleCount;
+    uint        reSTIRCandidateCount;
     float3      directionToSun;
     float3      sunIrradiance;
     uint        frameIndex;

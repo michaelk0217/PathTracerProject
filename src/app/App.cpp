@@ -161,21 +161,41 @@ void App::drawUi()
             m_savedSettings = m_settings;
             m_settings.maxBounces = 0;
             m_settings.lightSampleCount = 1;
-            m_settings.accumulate = false;
         }
         else {
             m_settings.maxBounces = m_savedSettings.maxBounces;
             m_settings.lightSampleCount = m_savedSettings.lightSampleCount;
-            m_settings.accumulate = m_savedSettings.accumulate;
         }
     }
-    if (ImGui::IsItemHovered()) 
+    if (ImGui::IsItemHovered())
     {
-        ImGui::SetTooltip("Direct lighting, 1 light sample, no accumulation");
+        ImGui::SetTooltip("Direct lighting, 1 light sample");
     }
 
-    ImGui::BeginDisabled(m_comparisonMode);
+    // added with ai
+    ImGui::Checkbox("ReSTIR DI", &m_settings.restir);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Use ReSTIR DI for first-hit emissive lighting instead of plain NEE");
+    }
+
     ImGui::Checkbox("Accumulate", &m_settings.accumulate);
+    // ai generated
+    ImGui::BeginDisabled(!m_settings.accumulate);
+    ImGui::InputScalar("Target frames (0 = no limit)", ImGuiDataType_U32, &m_settings.targetFrames);
+    ImGui::EndDisabled();
+    if (m_settings.accumulate && m_settings.targetFrames > 0)
+    {
+        ImGui::Text("%u / %u frames%s", m_renderer->accumulatedFrames(), m_settings.targetFrames,
+            m_renderer->accumulatedFrames() >= m_settings.targetFrames ? "  (done)" : "");
+    }
+
+    ImGui::BeginDisabled(!m_comparisonMode);
+    const u32 minCandidates = 1, maxCandidates = 32;
+    ImGui::SliderScalar("ReSTIR candidates", ImGuiDataType_U32, &m_settings.reSTIRCandidateCount, &minCandidates, &maxCandidates);
+    ImGui::EndDisabled();
+
+    ImGui::BeginDisabled(m_comparisonMode);
 
     // --- Light behavior ---
     ImGui::Text("%u emissive triangles", m_renderer->lightCount());

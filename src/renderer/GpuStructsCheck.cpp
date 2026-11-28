@@ -7,6 +7,6 @@ static_assert(sizeof(GpuVertex) == 32);
 static_assert(sizeof(GpuMaterial) == 56);
 static_assert(sizeof(GpuMeshInfo) == 24);
 static_assert(sizeof(GpuLight) == 60);
-static_assert(sizeof(FrameUniforms) == 208);
+static_assert(sizeof(FrameUniforms) == 212);
 static_assert(sizeof(PushConstants) <= 128);
 } // namespace pt::gpu

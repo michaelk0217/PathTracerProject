@@ -54,10 +54,16 @@ void rayGen()
         if (s.isLight)
             color = hit.frontFace ? s.emission : float3(0.0);
         else
-            color = estimateEmissiveDirect(s, frame, rng, frame.lightSampleCount);
+            color = estimateEmissiveDirect(s, frame, rng, frame.reSTIRCandidateCount);
     }
 
-    gImages[kSlotAccumulation][pixel] = float4(color, 1.0);
+    float3 result = color;
+    if (frame.accumulatedFrames > 0)
+    {
+        float3 prev = gImages[kSlotAccumulation][pixel].rgb;
+        result = lerp(prev, color, 1.0 / float(frame.accumulatedFrames + 1));
+    }
+    gImages[kSlotAccumulation][pixel] = float4(result, 1.0);
 }
 
 #include "common/hit_shaders.slangh"
