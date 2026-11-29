@@ -20,7 +20,11 @@ namespace
 {
 bool integratorSettingsChanged(const RenderSettings& a, const RenderSettings& b)
 {
-	return a.maxBounces != b.maxBounces || a.lightSampleCount != b.lightSampleCount || a.debugView != b.debugView || a.accumulate != b.accumulate;
+	return a.maxBounces != b.maxBounces || a.lightSampleCount != b.lightSampleCount || a.debugView != b.debugView || a.accumulate != b.accumulate
+		// changed with ai
+		|| a.restirMode != b.restirMode || a.reSTIRCandidateCount != b.reSTIRCandidateCount
+		|| a.spatialNeighbors != b.spatialNeighbors || a.spatialRadius != b.spatialRadius
+		|| a.restirBiased != b.restirBiased;
 }
 }
 Renderer::Renderer(vk::Context& ctx, Extent2D extent, std::filesystem::path shaderDir, bool vsync)
@@ -69,9 +73,16 @@ Renderer::Renderer(vk::Context& ctx, Extent2D extent, std::filesystem::path shad
 	
 	m_tonemapPipeline = loadCompute("passes/tonemap.spv", "tonemap");
 	m_pathTracer = loadRayTracing("integrators/pathtrace_mc.spv");
+	m_restirDI = loadRayTracing("integrators/restir_di.spv");
+	m_restirGBufferPass = loadRayTracing("integrators/restir_gbuffer.spv");
+	m_restirDISpatialPass = loadRayTracing("integrators/restir_spatial.spv");
 
 	PT_ASSERT(m_tonemapPipeline, "tonemap shaders missing: check if shader build succeeded");
 	PT_ASSERT(m_pathTracer.pipeline, "pathtrace_mc.spv missing: check if shader was built");
+	PT_ASSERT(m_restirDI.pipeline, "restir_di.spv missing: check if shader was built");
+
+	PT_ASSERT(m_restirGBufferPass.pipeline, "restir_gbuffer.spv missing: check if shader was built");
+	PT_ASSERT(m_restirDISpatialPass.pipeline, "restir_spatial.spv missing: check if shader was built");
 }
 
 Renderer::~Renderer()
@@ -81,7 +92,15 @@ Renderer::~Renderer()
 	vkDestroyPipeline(m_ctx.device, m_tonemapPipeline, nullptr);
 	vkDestroyPipeline(m_ctx.device, m_pathTracer.pipeline, nullptr);
 	m_pathTracer.sbt.destroy();
+	vkDestroyPipeline(m_ctx.device, m_restirDI.pipeline, nullptr);
+	m_restirDI.sbt.destroy();
+	vkDestroyPipeline(m_ctx.device, m_restirGBufferPass.pipeline, nullptr);
+	m_restirGBufferPass.sbt.destroy();
+	vkDestroyPipeline(m_ctx.device, m_restirDISpatialPass.pipeline, nullptr);
+	m_restirDISpatialPass.sbt.destroy();
 	vkDestroyPipelineLayout(m_ctx.device, m_pipelineLayout, nullptr);
+
+	m_reservoirBuffer.destroy();
 
 	for (FrameData& f : m_frames)
 	{
@@ -96,6 +115,11 @@ Renderer::~Renderer()
 	m_gpuScene.reset();
 	m_bindless.reset();
 	m_swapchain.reset();
+
+	// destroy new gbuffer images
+	for (int i = 0; i < 4; i++) {
+		m_gbuffer[i].destroy();
+	}
 }
 
 void Renderer::createTargets(Extent2D extent)
@@ -104,6 +128,12 @@ void Renderer::createTargets(Extent2D extent)
 		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, "Accumulation");
 	m_display = vk::Image2D(m_ctx, extent, VK_FORMAT_R8G8B8A8_UNORM,
 		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, "Display");
+
+	for (int i = 0; i < 4; i++) {
+		m_gbuffer[i] = vk::Image2D(m_ctx, extent, VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT, "GBufferImage");
+		m_bindless->setStorageImage(gpu::kSlotGBufferPositionHit + i, m_gbuffer[i].view()); // each of the 4 images, can be indexed with i as the enumerator increases by 1
+	}
+	m_reservoirBuffer = vk::Buffer(m_ctx, extent.width * extent.height * sizeof(gpu::Reservoir), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, pt::vk::MemoryUsage::GpuOnly, "ReservoirBuffer");
 
 	m_bindless->setStorageImage(gpu::kSlotAccumulation, m_accumulation.view());
 	m_bindless->setStorageImage(gpu::kSlotDisplay, m_display.view());
@@ -144,7 +174,8 @@ vk::RayTracingPipeline Renderer::loadRayTracing(const char* spvPath)
 	return p;
 }
 
-void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, const RenderSettings& settings)
+// ai generated
+bool Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, const RenderSettings& settings)
 {
 	const float aspect = float(extent.width) / float(extent.height);
 	const mat4 viewInverse = glm::inverse(scene.camera.view());
@@ -162,6 +193,11 @@ void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 		m_resetAccumulation = false;
 	}
 
+	// ai generated
+	// Target lowered below current count: restart so the image holds exactly N frames.
+	if (settings.accumulate && settings.targetFrames > 0 && m_accumulatedFrames > settings.targetFrames)
+		m_accumulatedFrames = 0;
+
 	gpu::FrameUniforms u{};
 	u.viewInverse = viewInverse;
 	u.projInverse = glm::inverse(scene.camera.projection(aspect));
@@ -172,6 +208,7 @@ void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 	u.directionToSun = scene.directionToSun;
 	u.sunIrradiance = scene.sunIrradiance;
 	u.lightSampleCount = settings.lightSampleCount;
+	u.reSTIRCandidateCount = settings.reSTIRCandidateCount;
 	u.frameIndex = static_cast<u32>(m_frameNumber);
 	u.accumulatedFrames = m_accumulatedFrames;
 	u.skyRadiance = scene.skyRadiance;
@@ -179,7 +216,10 @@ void Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 	u.tonemapper = settings.tonemapper;
 	f.uniforms.upload(&u, sizeof(u));
 
-	++m_accumulatedFrames;
+	// ai generated
+	const bool traceThisFrame = !accumulationDone(settings);
+	if (traceThisFrame) ++m_accumulatedFrames;
+	return traceThisFrame;
 }
 
 void Renderer::uploadImage(u32 slot, VkImageView view, VkSampler sampler) {
@@ -230,13 +270,15 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 
 	const Extent2D e = m_swapchain->extent();
 
-	writeFrameUniforms(f, scene, e, settings);
+	// ai generated
+	const bool traceThisFrame = writeFrameUniforms(f, scene, e, settings);
 
 	gpu::PushConstants pc{};
 	pc.frame = f.uniforms.address();
 	pc.meshes = m_gpuScene->meshInfoAddress();
 	pc.materials = m_gpuScene->materialAddress();
 	pc.lights = m_gpuScene->lightAddress();
+	pc.reservoirs = m_reservoirBuffer.address();
 	pc.extent = { e.width, e.height };
 
 	VkDescriptorSet set = m_bindless->set();
@@ -252,10 +294,67 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 	//vkCmdDispatch(f.cmd, gx, gy, 1);
 
 	m_accumulation.transition(f.cmd, vk::states::ComputeWrite);
-	vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pathTracer.pipeline);
-	vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
-	vkCmdTraceRaysKHR(f.cmd, &m_pathTracer.rayGenRegion, &m_pathTracer.missRegion, &m_pathTracer.hitRegion,
-		&m_pathTracer.callableRegion, e.width, e.height, 1);
+	// ai generated if block. Assisted with the ImGui code in target frame count functionality.
+	// Skip tracing once the accumulation target is reached; tonemap still runs on the frozen image.
+	// (Put future ReSTIR passes inside this block too, so reservoirs don't advance while frozen.)
+	if (traceThisFrame)
+	{
+		// if restir mode is spatial, then do a completely separate pass
+		if (settings.restirMode == RestirMode::Spatial) {
+			// clear all 4 images, then trace to write surface properties
+			const VkClearColorValue clearColor = { {0.0f, 0.0f, 0.0f, 0.0f} };
+			const VkImageSubresourceRange range {
+				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				.baseMipLevel = 0,
+				.levelCount = 1,
+				.baseArrayLayer = 0,
+				.layerCount = 1
+			};
+
+			const vk::ImageState kClearImage{ VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT };
+			for (int i = 0; i < 4; i++) {
+				m_gbuffer[i].transition(f.cmd, kClearImage);
+			}
+			for (int i = 0; i < 4; i++) {
+				vkCmdClearColorImage(f.cmd, m_gbuffer[i].handle(), m_gbuffer[i].state().layout, &clearColor, 1, &range);
+			}
+
+			const vk::ImageState kRayTraceWrite{ VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT };
+			for (int i = 0; i < 4; i++) {
+				m_gbuffer[i].transition(f.cmd, kRayTraceWrite);
+			}
+			
+			// need to transition the reservoir buffer for writing
+			vk::memoryBarrier(f.cmd, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+			vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_restirGBufferPass.pipeline);
+			vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
+			vkCmdTraceRaysKHR(f.cmd, &m_restirGBufferPass.rayGenRegion, &m_restirGBufferPass.missRegion, &m_restirGBufferPass.hitRegion, &m_restirGBufferPass.callableRegion, e.width, e.height, 1);
+
+			// transition all 4 gbuffer images to shader read
+			const vk::ImageState kShaderRead { VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT };
+			for (int i = 0; i < 4; i++) {
+				m_gbuffer[i].transition(f.cmd, kShaderRead);
+			}
+
+			// also need to transition the reservoir buffer back for reading
+			vk::memoryBarrier(f.cmd, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+
+			// accumulate into the frame
+			vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_restirDISpatialPass.pipeline);
+			vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
+			vkCmdTraceRaysKHR(f.cmd, &m_restirDISpatialPass.rayGenRegion, &m_restirDISpatialPass.missRegion, &m_restirDISpatialPass.hitRegion, &m_restirDISpatialPass.callableRegion, e.width, e.height, 1);
+		}
+		else {
+			// changed with ai
+			// Spatial mode falls back to the single-pass RIS pipeline until its passes are recorded (step 7)
+			const vk::RayTracingPipeline& rt = settings.restirMode != RestirMode::Off ? m_restirDI : m_pathTracer;
+
+			vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, rt.pipeline);
+			vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
+			vkCmdTraceRaysKHR(f.cmd, &rt.rayGenRegion, &rt.missRegion, &rt.hitRegion, &rt.callableRegion, e.width, e.height, 1);
+		}
+	}
 
 	m_accumulation.transition(f.cmd, kComputeRead);
 	m_display.transition(f.cmd, vk::states::ComputeWrite);

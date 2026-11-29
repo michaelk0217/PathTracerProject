@@ -35,6 +35,11 @@ public:
 
     void resetAccumulation() { m_resetAccumulation = true; }
     u32 accumulatedFrames() const { return m_accumulatedFrames; }
+    // ai generated
+    bool accumulationDone(const RenderSettings& s) const
+    {
+        return s.accumulate && s.targetFrames > 0 && m_accumulatedFrames >= s.targetFrames;
+    }
 
     u32 lightCount() const;
 
@@ -54,19 +59,29 @@ private:
         
     void createTargets(Extent2D extent);
     VkPipeline loadCompute(const char* spvPath, const char* entryPoint);
-    void writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, const RenderSettings& settings);
+    // ai generated
+    // returns true if this frame should trace (accumulation target not yet reached)
+    bool writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, const RenderSettings& settings);
     void recordBlitToSwapchain(VkCommandBuffer cmd, u32 imageIndex);
 
     vk::Context& m_ctx;
     std::filesystem::path m_shaderDir;
-    std::unique_ptr<vk::Swapchain> m_swapchain;
+    std::unique_ptr<vk::Swapchain> m_swapchain; 
     std::unique_ptr<vk::BindlessDescriptors> m_bindless;
     std::unique_ptr<GpuScene> m_gpuScene;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE; // shared by ALL pipelines
 
     VkPipeline m_tonemapPipeline = VK_NULL_HANDLE;
 
+    std::array<vk::Image2D, 4> m_gbuffer;
+
     vk::RayTracingPipeline m_pathTracer; // pathtrace_mc.spv
+    vk::RayTracingPipeline m_restirDI; // restier_DI.spv
+
+    vk::Buffer m_reservoirBuffer;
+    vk::RayTracingPipeline m_restirGBufferPass; // for reusing samples
+    vk::RayTracingPipeline m_restirDISpatialPass; // for spatial pass
+
     vk::RayTracingPipeline loadRayTracing(const char* spvPath);
 
     vk::Image2D m_accumulation; // RGBA32F linear HDR (gImages[kSlotAccumulation])

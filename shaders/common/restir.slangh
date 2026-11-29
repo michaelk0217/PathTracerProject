@@ -1,0 +1,101 @@
+#include "common/direct_lighting.slangh"
+
+// ai generated
+// unit vector -> [-1,1]^2
+float2 octEncode(float3 n)
+{
+    n /= (abs(n.x) + abs(n.y) + abs(n.z));                 // project onto the octahedron
+    if (n.z < 0.0)                                          // fold the lower half over the upper
+        n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0), float2(-1.0));
+    return n.xy;
+}
+
+// [-1,1]^2 -> unit vector
+float3 octDecode(float2 e)
+{
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    float t = saturate(-n.z);
+    n.xy += select(n.xy >= 0.0, float2(-t), float2(t));
+    return normalize(n);
+}
+
+// pick one emissive light sample for this hit and test its visibility
+float3 estimateEmissiveDirect(Surface s, FrameUniforms frame, inout uint rng, uint candidateCount)
+{
+    if (frame.lightCount == 0 || candidateCount == 0) return float3(0.0);
+
+    float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
+    DirectLightSample selected = {};
+    float selectedTarget = 0.0;
+    float weightSum = 0.0;
+
+    for (uint i = 0; i < candidateCount; ++i)
+    {
+        LightSample light = sampleLight(rng, frame.lightCount);
+        DirectLightSample candidate = evaluateLightSample(s, origin, light);
+        float target = luminance(candidate.rgb);
+        if (target <= 0.0) continue;
+
+        float weight = target / light.pdfArea;
+        weightSum += weight;
+        if (nextRandom(rng) < weight / weightSum)
+        {
+            selected = candidate;
+            selectedTarget = target;
+        }
+    }
+
+    if (selectedTarget == 0.0) return float3(0.0);
+    if (!isVisible(origin, selected.direction, selected.distance * 0.999)) return float3(0.0);
+
+    // every proposal counts here, including the ones with zero weight
+    return (selected.rgb / selectedTarget) * (weightSum / float(candidateCount));
+}
+
+// building the reservoir, meant for the gbuffer pass for spatial ReSTIR
+// https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/, look at function "UpdateReservoir"
+
+// AI helped me figure out the difference as to why we can't just store light index and sum of weights. We need barys because our lights are triangles.
+// This means that we need the exact hit point on the emissive triangle to estimate the light at the current surface. 
+void buildReservoir(inout Reservoir r, Surface s, FrameUniforms frame, inout uint rng, uint candidateCount)
+{
+    // reset reservoir - Error caught by AI
+    r.lightIndex = 0;
+    r.barys = float2(0.0);
+    r.W = 0.0; // makes the pixel contribute nothing
+    r.M = candidateCount;
+
+    if (frame.lightCount == 0 || candidateCount == 0) return;
+
+    float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
+
+    ReservoirLightSample selected = {};
+    float selectedTarget = 0.0;
+    float weightSum = 0.0;
+
+    for (uint i = 0; i < candidateCount; ++i)
+    {
+        ReservoirLightSample light = sampleLightForReservoir(rng, frame.lightCount);
+        LightSample ls = lightFromIndex(light.lightIndex, light.barys, frame.lightCount);
+        DirectLightSample candidate = evaluateLightSample(s, origin, ls);
+        float target = luminance(candidate.rgb);
+        if (target <= 0.0) continue;
+
+        float weight = target / ls.pdfArea;
+        weightSum += weight;
+        if (nextRandom(rng) < weight / weightSum)
+        {
+            selected = light;
+            selectedTarget = target;
+        }
+    }
+
+    r.lightIndex = selected.lightIndex;
+    r.barys = selected.barys;
+    if (selectedTarget == 0.0) {
+        r.W = 0.0;
+    } else {
+        // Error caught by AI - I originally assumed that the unbaised contribution weight was just weightSum, but it is more than just that.
+        r.W = weightSum / (r.M * selectedTarget); // unbiased contribution weight, weightSum / M * target(selectedSample), where M is the number of candidates
+    }
+}

@@ -161,21 +161,59 @@ void App::drawUi()
             m_savedSettings = m_settings;
             m_settings.maxBounces = 0;
             m_settings.lightSampleCount = 1;
-            m_settings.accumulate = false;
         }
         else {
             m_settings.maxBounces = m_savedSettings.maxBounces;
             m_settings.lightSampleCount = m_savedSettings.lightSampleCount;
-            m_settings.accumulate = m_savedSettings.accumulate;
         }
     }
-    if (ImGui::IsItemHovered()) 
+    if (ImGui::IsItemHovered())
     {
-        ImGui::SetTooltip("Direct lighting, 1 light sample, no accumulation");
+        ImGui::SetTooltip("Direct lighting, 1 light sample");
     }
 
-    ImGui::BeginDisabled(m_comparisonMode);
+    // changed with ai
+    // integrator selection: kept outside the comparison-mode disabled block so it stays editable
+    const char* restirModes[] = { "Off (Monte Carlo)", "RIS only", "RIS + spatial reuse" };
+    int restirMode = int(m_settings.restirMode);
+    if (ImGui::Combo("ReSTIR DI", &restirMode, restirModes, IM_ARRAYSIZE(restirModes)))
+    {
+        m_settings.restirMode = RestirMode(restirMode);
+    }
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Direct lighting at the first hit: plain NEE, single-pass RIS, or RIS with spatial reuse");
+    }
+
+    // changed with ai
+    ImGui::BeginDisabled(m_settings.restirMode != RestirMode::Spatial);
+    const u32 minNeighbors = 0, maxNeighbors = 16;
+    ImGui::SliderScalar("Spatial neighbors", ImGuiDataType_U32, &m_settings.spatialNeighbors, &minNeighbors, &maxNeighbors);
+    ImGui::SliderFloat("Spatial radius (px)", &m_settings.spatialRadius, 1.0f, 64.0f, "%.0f");
+    ImGui::Checkbox("Biased (1/M weights)", &m_settings.restirBiased);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Off = bias-corrected weights. On = plain 1/M (darkens at edges), for A/B comparison");
+    }
+    ImGui::EndDisabled();
+
     ImGui::Checkbox("Accumulate", &m_settings.accumulate);
+    // ai generated
+    ImGui::BeginDisabled(!m_settings.accumulate);
+    ImGui::InputScalar("Target frames (0 = no limit)", ImGuiDataType_U32, &m_settings.targetFrames);
+    ImGui::EndDisabled();
+    if (m_settings.accumulate && m_settings.targetFrames > 0)
+    {
+        ImGui::Text("%u / %u frames%s", m_renderer->accumulatedFrames(), m_settings.targetFrames,
+            m_renderer->accumulatedFrames() >= m_settings.targetFrames ? "  (done)" : "");
+    }
+
+    ImGui::BeginDisabled(!m_comparisonMode);
+    const u32 minCandidates = 1, maxCandidates = 32;
+    ImGui::SliderScalar("ReSTIR candidates", ImGuiDataType_U32, &m_settings.reSTIRCandidateCount, &minCandidates, &maxCandidates);
+    ImGui::EndDisabled();
+
+    ImGui::BeginDisabled(m_comparisonMode);
 
     // --- Light behavior ---
     ImGui::Text("%u emissive triangles", m_renderer->lightCount());

@@ -36,7 +36,11 @@ namespace pt::gpu {
 PT_CONST uint kSlotAccumulation = 0;
 PT_CONST uint kSlotDisplay = 1;   // tonemapped output
 
-
+// AI help to figure out what information is needed to be stored to recreate the Surface
+PT_CONST uint kSlotGBufferPositionHit = 2; // position.xyz, hitT
+PT_CONST uint kSlotGBufferNormal = 3; // octahedral shading normal xy, octahedral geometric normal xy
+PT_CONST uint kSlotGBufferColorM = 4; // base color xyz, metallic
+PT_CONST uint kSlotGBufferEmissionR = 5; // emission xyz, roughness
 
 struct GpuVertex {
     float3 position;
@@ -76,7 +80,12 @@ struct GpuLight
     float cdf;
 };
 
-
+struct Reservoir {
+    uint lightIndex; // index into the array of emissive triangles, which act as our light sources
+    float2 barys; // position of the sample taken on the emissive triangle
+    float W; // unbiased contribution weight of the sample described by the barys and lightIndex
+    float M; // total candidate count
+};
 
 // Everything a frame needs, passed as push constants (<= 128 bytes guaranteed).
 // Larger per-frame data goes into a FrameUniforms buffer referenced by pointer.
@@ -88,6 +97,7 @@ struct FrameUniforms {
     float       exposure;
     int         lightCount;
     uint        lightSampleCount;
+    uint        reSTIRCandidateCount;
     float3      directionToSun;
     float3      sunIrradiance;
     uint        frameIndex;
@@ -95,6 +105,8 @@ struct FrameUniforms {
     float3      skyRadiance;
     uint        debugView;
     uint        tonemapper;
+    uint        spatialNeighbors;
+    float       spatialRadius;
 };
 
 struct PushConstants {
@@ -102,6 +114,7 @@ struct PushConstants {
     PT_PTR(GpuMeshInfo)         meshes;
     PT_PTR(GpuMaterial)         materials;
     PT_PTR(GpuLight)            lights;
+    PT_PTR(Reservoir)           reservoirs;
     uint2                       extent;
 };
 
