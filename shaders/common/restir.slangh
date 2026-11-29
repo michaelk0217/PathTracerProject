@@ -1,0 +1,53 @@
+#include "common/direct_lighting.slangh"
+
+// ai generated
+// unit vector -> [-1,1]^2
+float2 octEncode(float3 n)
+{
+    n /= (abs(n.x) + abs(n.y) + abs(n.z));                 // project onto the octahedron
+    if (n.z < 0.0)                                          // fold the lower half over the upper
+        n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0), float2(-1.0));
+    return n.xy;
+}
+
+// [-1,1]^2 -> unit vector
+float3 octDecode(float2 e)
+{
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    float t = saturate(-n.z);
+    n.xy += select(n.xy >= 0.0, float2(-t), float2(t));
+    return normalize(n);
+}
+
+// pick one emissive light sample for this hit and test its visibility
+float3 estimateEmissiveDirect(Surface s, FrameUniforms frame, inout uint rng, uint candidateCount)
+{
+    if (frame.lightCount == 0 || candidateCount == 0) return float3(0.0);
+
+    float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
+    DirectLightSample selected = {};
+    float selectedTarget = 0.0;
+    float weightSum = 0.0;
+
+    for (uint i = 0; i < candidateCount; ++i)
+    {
+        LightSample light = sampleLight(rng, frame.lightCount);
+        DirectLightSample candidate = evaluateLightSample(s, origin, light);
+        float target = luminance(candidate.rgb);
+        if (target <= 0.0) continue;
+
+        float weight = target / light.pdfArea;
+        weightSum += weight;
+        if (nextRandom(rng) < weight / weightSum)
+        {
+            selected = candidate;
+            selectedTarget = target;
+        }
+    }
+
+    if (selectedTarget == 0.0) return float3(0.0);
+    if (!isVisible(origin, selected.direction, selected.distance * 0.999)) return float3(0.0);
+
+    // every proposal counts here, including the ones with zero weight
+    return (selected.rgb / selectedTarget) * (weightSum / float(candidateCount));
+}

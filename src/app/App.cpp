@@ -172,12 +172,30 @@ void App::drawUi()
         ImGui::SetTooltip("Direct lighting, 1 light sample");
     }
 
-    // added with ai
-    ImGui::Checkbox("ReSTIR DI", &m_settings.restir);
+    // changed with ai
+    // integrator selection: kept outside the comparison-mode disabled block so it stays editable
+    const char* restirModes[] = { "Off (Monte Carlo)", "RIS only", "RIS + spatial reuse" };
+    int restirMode = int(m_settings.restirMode);
+    if (ImGui::Combo("ReSTIR DI", &restirMode, restirModes, IM_ARRAYSIZE(restirModes)))
+    {
+        m_settings.restirMode = RestirMode(restirMode);
+    }
     if (ImGui::IsItemHovered())
     {
-        ImGui::SetTooltip("Use ReSTIR DI for first-hit emissive lighting instead of plain NEE");
+        ImGui::SetTooltip("Direct lighting at the first hit: plain NEE, single-pass RIS, or RIS with spatial reuse");
     }
+
+    // changed with ai
+    ImGui::BeginDisabled(m_settings.restirMode != RestirMode::Spatial);
+    const u32 minNeighbors = 0, maxNeighbors = 16;
+    ImGui::SliderScalar("Spatial neighbors", ImGuiDataType_U32, &m_settings.spatialNeighbors, &minNeighbors, &maxNeighbors);
+    ImGui::SliderFloat("Spatial radius (px)", &m_settings.spatialRadius, 1.0f, 64.0f, "%.0f");
+    ImGui::Checkbox("Biased (1/M weights)", &m_settings.restirBiased);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Off = bias-corrected weights. On = plain 1/M (darkens at edges), for A/B comparison");
+    }
+    ImGui::EndDisabled();
 
     ImGui::Checkbox("Accumulate", &m_settings.accumulate);
     // ai generated

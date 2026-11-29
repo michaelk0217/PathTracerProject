@@ -66,15 +66,19 @@ private:
 
     vk::Context& m_ctx;
     std::filesystem::path m_shaderDir;
-    std::unique_ptr<vk::Swapchain> m_swapchain;
+    std::unique_ptr<vk::Swapchain> m_swapchain; 
     std::unique_ptr<vk::BindlessDescriptors> m_bindless;
     std::unique_ptr<GpuScene> m_gpuScene;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE; // shared by ALL pipelines
 
     VkPipeline m_tonemapPipeline = VK_NULL_HANDLE;
 
+    std::array<vk::Image2D, 4> m_gbuffer;
+
     vk::RayTracingPipeline m_pathTracer; // pathtrace_mc.spv
     vk::RayTracingPipeline m_restirDI; // restier_DI.spv
+    vk::RayTracingPipeline m_restirGBufferPass; // for reusing samples
+    vk::RayTracingPipeline m_restirDISpatialPass; // for spatial pass
     vk::RayTracingPipeline loadRayTracing(const char* spvPath);
 
     vk::Image2D m_accumulation; // RGBA32F linear HDR (gImages[kSlotAccumulation])

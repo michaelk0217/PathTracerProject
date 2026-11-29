@@ -1,37 +1,4 @@
-#include "common/direct_lighting.slangh"
-
-// pick one emissive light sample for this hit and test its visibility
-float3 estimateEmissiveDirect(Surface s, FrameUniforms frame, inout uint rng, uint candidateCount)
-{
-    if (frame.lightCount == 0 || candidateCount == 0) return float3(0.0);
-
-    float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
-    DirectLightSample selected = {};
-    float selectedTarget = 0.0;
-    float weightSum = 0.0;
-
-    for (uint i = 0; i < candidateCount; ++i)
-    {
-        LightSample light = sampleLight(rng, frame.lightCount);
-        DirectLightSample candidate = evaluateLightSample(s, origin, light);
-        float target = luminance(candidate.rgb);
-        if (target <= 0.0) continue;
-
-        float weight = target / light.pdfArea;
-        weightSum += weight;
-        if (nextRandom(rng) < weight / weightSum)
-        {
-            selected = candidate;
-            selectedTarget = target;
-        }
-    }
-
-    if (selectedTarget == 0.0) return float3(0.0);
-    if (!isVisible(origin, selected.direction, selected.distance * 0.999)) return float3(0.0);
-
-    // every proposal counts here, including the ones with zero weight
-    return (selected.rgb / selectedTarget) * (weightSum / float(candidateCount));
-}
+#include "common/restir.slangh"
 
 [shader("raygeneration")]
 void rayGen()

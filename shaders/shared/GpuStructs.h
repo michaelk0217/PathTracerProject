@@ -36,6 +36,12 @@ namespace pt::gpu {
 PT_CONST uint kSlotAccumulation = 0;
 PT_CONST uint kSlotDisplay = 1;   // tonemapped output
 
+// AI help to figure out what information is needed to be stored to recreate the Surface
+PT_CONST uint kSlotGBufferPositionHit = 2; // position.xyz, hitT
+PT_CONST uint kSlotGBufferNormal = 3; // octahedral shading normal xy, octahedral geometric normal xy
+PT_CONST uint kSlotGBufferColorM = 4; // base color xyz, metallic
+PT_CONST uint kSlotGBufferEmissionR = 5; // emission xyz, roughness
+
 struct GpuVertex {
     float3 position;
     float3 normal;
