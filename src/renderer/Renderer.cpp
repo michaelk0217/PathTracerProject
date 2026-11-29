@@ -100,6 +100,8 @@ Renderer::~Renderer()
 	m_restirDISpatialPass.sbt.destroy();
 	vkDestroyPipelineLayout(m_ctx.device, m_pipelineLayout, nullptr);
 
+	m_reservoirBuffer.destroy();
+
 	for (FrameData& f : m_frames)
 	{
 		f.uniforms.destroy();
@@ -131,6 +133,7 @@ void Renderer::createTargets(Extent2D extent)
 		m_gbuffer[i] = vk::Image2D(m_ctx, extent, VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT, "GBufferImage");
 		m_bindless->setStorageImage(gpu::kSlotGBufferPositionHit + i, m_gbuffer[i].view()); // each of the 4 images, can be indexed with i as the enumerator increases by 1
 	}
+	m_reservoirBuffer = vk::Buffer(m_ctx, extent.width * extent.height * sizeof(gpu::Reservoir), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, pt::vk::MemoryUsage::GpuOnly, "ReservoirBuffer");
 
 	m_bindless->setStorageImage(gpu::kSlotAccumulation, m_accumulation.view());
 	m_bindless->setStorageImage(gpu::kSlotDisplay, m_display.view());
@@ -275,6 +278,7 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 	pc.meshes = m_gpuScene->meshInfoAddress();
 	pc.materials = m_gpuScene->materialAddress();
 	pc.lights = m_gpuScene->lightAddress();
+	pc.reservoirs = m_reservoirBuffer.address();
 	pc.extent = { e.width, e.height };
 
 	VkDescriptorSet set = m_bindless->set();
@@ -319,6 +323,9 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 			for (int i = 0; i < 4; i++) {
 				m_gbuffer[i].transition(f.cmd, kRayTraceWrite);
 			}
+			
+			// need to transition the reservoir buffer for writing
+			vk::memoryBarrier(f.cmd, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
 			vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_restirGBufferPass.pipeline);
 			vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_pipelineLayout, 0, 1, &set, 0, nullptr);
@@ -329,6 +336,9 @@ bool Renderer::renderFrame(Scene& scene, const RenderSettings& settings, const O
 			for (int i = 0; i < 4; i++) {
 				m_gbuffer[i].transition(f.cmd, kShaderRead);
 			}
+
+			// also need to transition the reservoir buffer back for reading
+			vk::memoryBarrier(f.cmd, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
 			// accumulate into the frame
 			vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, m_restirDISpatialPass.pipeline);

@@ -1,3 +1,4 @@
+#include "common/bindings.slangh"
 #include "common/restir.slangh"
 
 [shader("raygeneration")]
@@ -23,7 +24,16 @@ void rayGen()
         gImages[kSlotGBufferNormal][pixel] = float4(octEncode(s.normal.xyz), octEncode(s.geometricNormal.xyz));
         gImages[kSlotGBufferColorM][pixel] = float4(s.albedo, s.bsdf.metallic);
         gImages[kSlotGBufferEmissionR][pixel] = float4(s.emission, s.bsdf.roughness);
+
+        if (s.isLight) {
+            pc.reservoirs[pixel.y * dims.x + pixel.x].M = 0.0;
+            pc.reservoirs[pixel.y * dims.x + pixel.x].W = 0.0;
+        } else {
+            buildReservoir(pc.reservoirs[pixel.y * dims.x + pixel.x], s, frame, rng, frame.reSTIRCandidateCount);
+        }
     } else {
+        pc.reservoirs[pixel.y * dims.x + pixel.x].M = 0.0;
+        pc.reservoirs[pixel.y * dims.x + pixel.x].W = 0.0;
         gImages[kSlotGBufferPositionHit][pixel] = float4(float3(0.0), -1.0); // just to make sure that a miss doesn't leave the hitT as 0.0, which is technically a valid surface... AI caught this
     }
 }

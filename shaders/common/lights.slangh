@@ -50,3 +50,38 @@ LightSample sampleLight(inout uint rng, uint lightCount)
     ls.pdfArea = L.pmf / L.area;
     return ls;
 }
+
+// Reservoir building needs the light index and the barycentric coords
+struct ReservoirLightSample {
+    uint lightIndex;
+    float2 barys;
+}
+
+ReservoirLightSample sampleLightForReservoir(inout uint rng, uint lightCount)
+{
+    float3 u = nextRandom3(rng);
+    uint lightIndex = pickLightIndex(u.x, lightCount);
+    GpuLight L = pc.lights[lightIndex];
+
+    // Uniform point on a triangle (sqrt warp so points don't bunch at a corner)
+    float su = sqrt(u.y);
+    float b0 = 1.0 - su;
+    float b1 = u.z * su;
+
+    ReservoirLightSample rLs;
+    rLs.lightIndex = lightIndex;
+    rLs.barys = float2(b0, b1);
+    return rLs;
+}
+
+LightSample lightFromIndex(in uint index, in float2 barys, uint lightCount) {
+    GpuLight L = pc.lights[index];
+
+    LightSample ls;
+    ls.position = barys.x * L.p0 + barys.y * L.p1 + (1.0 - barys.x - barys.y) * L.p2;
+    ls.normal = normalize(cross(L.p1 - L.p0, L.p2 - L.p0));
+    ls.emission = L.emission;
+    if (lightCount == 0) return ls;
+    ls.pdfArea = L.pmf / L.area;
+    return ls;
+}

@@ -77,8 +77,11 @@ private:
 
     vk::RayTracingPipeline m_pathTracer; // pathtrace_mc.spv
     vk::RayTracingPipeline m_restirDI; // restier_DI.spv
+
+    vk::Buffer m_reservoirBuffer;
     vk::RayTracingPipeline m_restirGBufferPass; // for reusing samples
     vk::RayTracingPipeline m_restirDISpatialPass; // for spatial pass
+
     vk::RayTracingPipeline loadRayTracing(const char* spvPath);
 
     vk::Image2D m_accumulation; // RGBA32F linear HDR (gImages[kSlotAccumulation])

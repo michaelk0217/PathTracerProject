@@ -80,7 +80,12 @@ struct GpuLight
     float cdf;
 };
 
-
+struct Reservoir {
+    uint lightIndex;
+    float2 barys;
+    float W; // unbiased contribution weight
+    float M; // total candidate count
+};
 
 // Everything a frame needs, passed as push constants (<= 128 bytes guaranteed).
 // Larger per-frame data goes into a FrameUniforms buffer referenced by pointer.
@@ -107,6 +112,7 @@ struct PushConstants {
     PT_PTR(GpuMeshInfo)         meshes;
     PT_PTR(GpuMaterial)         materials;
     PT_PTR(GpuLight)            lights;
+    PT_PTR(Reservoir)           reservoirs;
     uint2                       extent;
 };
 

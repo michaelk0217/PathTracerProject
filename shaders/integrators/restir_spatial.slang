@@ -37,6 +37,7 @@ void rayGen()
 
     bool valid, isLight;
     Surface s = loadFromGBuffer(pixel, frame, valid, isLight);
+    Reservoir r = pc.reservoirs[pixel.y * dims.x + pixel.x];
 
     // this can techniclly be done in a compute shader, but we have the architecture so we do it here
     // I say this because technically, there are no rays being generated in this raygen shader
@@ -44,7 +45,21 @@ void rayGen()
     float3 color = frame.skyRadiance;
     if (valid)
     {
-        color = isLight ? s.emission : estimateEmissiveDirect(s, frame, rng, frame.reSTIRCandidateCount);
+        if (isLight) {
+            color = s.emission;
+        } else {
+            // https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/, look at image describing "Algorithm 3", function shadePixel
+
+            float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
+            LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
+            DirectLightSample candidate = evaluateLightSample(s, origin, light);
+
+            if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
+                color = float3(0.0);
+            } else {
+                color = candidate.rgb * r.W;
+            }
+        }
     }
 
     float3 result = color;
