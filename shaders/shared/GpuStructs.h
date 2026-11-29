@@ -81,9 +81,9 @@ struct GpuLight
 };
 
 struct Reservoir {
-    uint lightIndex;
-    float2 barys;
-    float W; // unbiased contribution weight
+    uint lightIndex; // index into the array of emissive triangles, which act as our light sources
+    float2 barys; // position of the sample taken on the emissive triangle
+    float W; // unbiased contribution weight of the sample described by the barys and lightIndex
     float M; // total candidate count
 };
 
@@ -105,6 +105,8 @@ struct FrameUniforms {
     float3      skyRadiance;
     uint        debugView;
     uint        tonemapper;
+    uint        spatialNeighbors;
+    float       spatialRadius;
 };
 
 struct PushConstants {

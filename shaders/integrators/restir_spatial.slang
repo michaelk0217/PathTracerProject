@@ -50,6 +50,8 @@ void rayGen()
         } else {
             // https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/, look at image describing "Algorithm 3", function shadePixel
 
+            // shade own reservoir start
+
             float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
             LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
             DirectLightSample candidate = evaluateLightSample(s, origin, light);
@@ -59,9 +61,12 @@ void rayGen()
             } else {
                 color = candidate.rgb * r.W;
             }
+
+            // shade own reservoir end
         }
     }
 
+    // accumulate start
     float3 result = color;
     if (frame.accumulatedFrames > 0)
     {
@@ -69,6 +74,83 @@ void rayGen()
         result = lerp(prev, color, 1.0 / float(frame.accumulatedFrames + 1));
     }
     gImages[kSlotAccumulation][pixel] = float4(result, 1.0);
+    // accumulate end
 }
 
 #include "common/hit_shaders.slangh"
+
+// AI generated pseudocode for Eyal. Remove for final.
+/*
+  SPATIAL REUSE (replaces the "shade own reservoir" part of rayGen above)
+
+  Prerequisite (C++ side): spatialNeighbors, spatialRadius and restirBiased are in RenderSettings
+  but not in FrameUniforms yet. Add them there (and update the FrameUniforms static_assert)
+  so this shader can read frame.spatialNeighbors etc.
+
+  rayGen:
+      rng = initRng(pixel, dims, frameIndex XOR some constant)   // must differ from pass A's seed
+
+      load this pixel's surface s from the G-buffer
+      if miss    -> color = sky, go to ACCUMULATE
+      if emitter -> color = emission (front face only), go to ACCUMULATE
+
+      // ---- 1. start an empty combined reservoir ----
+      combined = { sample = none, weightSum = 0, M = 0 } (see Reservoir declaration, GpuStructs line 83)
+      selectedTarget = 0
+      usedPixels = []                       // remember which reservoirs were merged (for bias correction)
+
+      // ---- 2. merge this pixel's own reservoir first ----
+      own = reservoirs[pixel]
+      merge(own) into combined              // see MERGE below
+      add pixel to usedPixels
+
+      // ---- 3. merge k random neighbors ----
+      repeat spatialNeighbors times:
+          offset = random point in a disk of radius spatialRadius (pixels)
+          q = pixel + offset
+          skip if q is outside the image, or q == pixel
+
+          load neighbor surface sq from the G-buffer at q
+          skip if sq is a miss or an emitter
+          skip if surfaces are too different:
+              normals differ too much       (e.g. dot(n, nq) < ~0.9)
+              depths differ too much        (e.g. |dist - distq| > ~10% of dist)
+
+          rq = reservoirs[q]
+          skip if rq.M == 0
+          merge(rq) into combined
+          add q to usedPixels
+
+      // ---- 4. finalize W of the combined reservoir ----
+      if selectedTarget == 0: W = 0
+      else:
+          // bias correction: only count reservoirs whose surface COULD have produced the chosen sample
+          Z = 0
+          for each p in usedPixels:
+              if targetPdf(surface at p, chosen sample) > 0: Z += reservoirs[p].M (see notes section at bottom)
+          W = (Z > 0) ? weightSum / (Z * selectedTarget) : 0
+
+      // ---- 5. shade with ONE shadow ray ----
+      rebuild the light point from (chosen lightIndex, barys)
+      contribution = evaluateLightSample(s, chosen light point)  // unshadowed f * Le * G (defined in direct_lighting.slangh)
+      color = visible(s -> light point) ? contribution * W : 0 (there is an isVisible function, used in line 49 of restir.slangh)
+
+  ACCUMULATE: // can be brought out into own function, see lines 69-77 above
+      same lerp into gImages[kSlotAccumulation] as now
+
+  MERGE(inout reservoir r) into combined: // separate function 
+      // re-evaluate r's sample at THIS pixel's surface, not at the neighbor's
+      t = targetPdf(s, r.lightIndex, r.barys)        // luminance of unshadowed contribution at s
+      w = t * r.W * r.M
+      weightSum += w
+      combined.M += r.M
+      if w > 0 and random() < w / weightSum:
+          chosen sample = (r.lightIndex, r.barys)
+          selectedTarget = t
+
+  Notes:
+    - DO NOT WRITE TO pc.reservoirs; neighbors are reading them in this same dispatch.
+    - with spatialNeighbors = 0 this reduces to the current own-reservoir shading (good sanity check).
+    - targetPdf(surface, lightIndex, barys) = luminance(evaluateLightSample(surface, offset origin, lightFromIndex(lightIndex, barys)).rgb). 
+        - Worth adding to restir.slangh, since steps 3, 4 and MERGE all use it.
+*/
