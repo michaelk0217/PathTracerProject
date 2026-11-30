@@ -49,18 +49,127 @@ void rayGen()
             color = s.emission;
         } else {
             // https://interplayoflight.wordpress.com/2023/12/17/a-gentler-introduction-to-restir/, look at image describing "Algorithm 3", function shadePixel
-
+            
+            //ai assited
             // shade own reservoir start
 
-            float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
-            LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
-            DirectLightSample candidate = evaluateLightSample(s, origin, light);
-
-            if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
+            
+            if (frame.lightCount == 0){
                 color = float3(0.0);
-            } else {
-                color = candidate.rgb * r.W;
             }
+            else{
+                Reservoir resCombined;
+                resCombined.lightIndex = 0;
+                resCombined.barys = float2(0.0);
+                resCombined.W = 0;
+                resCombined.M = 0;
+
+                float weightSum = 0;
+                float selectedTarget = 0;
+
+                uint2 usedPixels[64];
+                int usedPixelCount = 0;
+
+                float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
+                LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
+                DirectLightSample candidate = evaluateLightSample(s, origin, light);
+                float target = luminance(candidate.rgb);
+
+                float mergeWeight = target * r.W *r.M;
+                weightSum += mergeWeight;
+                resCombined.M += r.M;
+
+                if(mergeWeight > 0){
+                    if (nextRandom(rng) < mergeWeight / weightSum){
+                        resCombined.lightIndex = r.lightIndex;
+                        resCombined.barys = r.barys;
+                        selectedTarget = target;
+                    }
+                }
+                usedPixels[usedPixelCount] = pixel;
+                usedPixelCount++;
+                for (int i = 0; i < frame.spatialNeighbors; i++){
+                    float randRadius = sqrt(nextRandom(rng)) * frame.spatialRadius;
+                    float randAngle = nextRandom(rng)*2.0 * kPi;
+                    float horizontalOffset = cos(randAngle) * randRadius;
+                    float verticalOffset = sin(randAngle) * randRadius;
+                    int2 neighbor = int2(pixel) + int2(round(float2(horizontalOffset, verticalOffset)));
+
+                    if(neighbor.x < 0 || neighbor.y < 0 || neighbor.x >= int(dims.x) || neighbor.y >= int(dims.y)){
+                        continue;
+                    }
+                    if(all(neighbor == int2(pixel))){
+                        continue;
+                    }
+                    bool neighValid;
+                    bool neighIsLight;
+                    Surface neighSurface = loadFromGBuffer(unint2 (neighbor), frame, neighValid, neighIsLight);
+
+                    if(!neighValid || neighIsLight){
+                        continue;
+                    }
+                    if(dot(s.normal, neighSurface.normal) < .9){
+                        continue;
+                    }
+
+        
+                    if(abs(length(s.position - frame.cameraPosition) - length(neighSurface.position - frame.cameraPosition)) > .1 * currDist){
+                        continue;
+                    }
+
+
+                    reservoir neighReservoir = pc.reservoirs[neighbor.y * dims.x + neighbor.x];
+
+                    if(r.M <= 0){
+                        continue
+                    }
+                    LightSample neighlight = lightFromIndex(neighReservoir.lightIndex, neighReservoir.barys, frame.lightCount)
+                    DirectLightSample candidate = evaluateLightSample(s, origin, light)
+                    
+                    target = luminance(candidate.rgb);
+
+                    mergeWeight = target * neighReservoir.W * neighReservoir.M;
+                    weightSum += mergeWeight;
+                    resCombined.M += neighReservoir.M;
+
+                    if(mergeWeight > 0){
+                        if (nextRandom(rng) < mergeWeight / weightSum){
+                            resCombined.lightIndex = r.lightIndex;
+                            resCombined.barys = r.barys;
+                            selectedTarget = target;
+                        }
+                    }
+                    usedPixels[usedPixelCount] = pixel;
+                    usedPixelCount++;
+                }
+                if(resCombined.M = 0 && weightSum > 0 && selectedTarget == 0){
+                    resCombined.w = 0;
+                    LightSample selectedLight = lightFromIndex(resCombined.lightIndex, resCombined.barys, frame.lightCount);
+                    DirectLightSample candidate = evaluateLightSample(s, origin, light);
+                    if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
+                        color = float3(0.0);
+                    } else {
+                        color = candidate.rgb * resCombined.W;
+                    }
+                }
+                else{
+                    color = float3(0.0);
+                }
+                
+                LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
+                DirectLightSample candidate = evaluateLightSample(s, origin, light);
+                if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
+                    color = float3(0.0);
+                } else {
+                    color = candidate.rgb * resCombined.W;
+                }
+            }
+            
+            
+            
+
+
+            
 
             // shade own reservoir end
         }
@@ -78,6 +187,11 @@ void rayGen()
 }
 
 #include "common/hit_shaders.slangh"
+
+
+
+
+
 
 // AI generated pseudocode for Eyal. Remove for final.
 /*
