@@ -57,38 +57,37 @@ void rayGen()
             if (frame.lightCount == 0){
                 color = float3(0.0);
             }
-            
             else{
                 Reservoir resCombined;
                 resCombined.lightIndex = 0;
                 resCombined.barys = float2(0.0);
-                resCombined.W = 0;
-                resCombined.M = 0;
+                resCombined.W = 0.0;
+                resCombined.M = 0.0;
 
                 float weightSum = 0;
                 float selectedTarget = 0.0;
 
                 uint2 usedPixels[64];
                 int usedPixelCount = 0;
+
                 //step2
                 float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
                 LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
                 DirectLightSample candidate = evaluateLightSample(s, origin, light);
                 float target = luminance(candidate.rgb);
 
-                float mergeWeight = target * r.W *r.M;
+                float mergeWeight = target * r.W * r.M;
                 weightSum += mergeWeight;
                 resCombined.M += r.M;
 
-                if(mergeWeight > 0){
-                    if (nextRandom(rng) < mergeWeight / weightSum){
-                        resCombined.lightIndex = r.lightIndex;
-                        resCombined.barys = r.barys;
-                        selectedTarget = target;
-                    }
+                if(mergeWeight > 0 && (nextRandom(rng) < mergeWeight / weightSum)){
+                    resCombined.lightIndex = r.lightIndex;
+                    resCombined.barys = r.barys;
+                    selectedTarget = target;
                 }
                 usedPixels[usedPixelCount] = pixel;
                 usedPixelCount++;
+
                 //step3
                 for (int i = 0; i < frame.spatialNeighbors; i++){
                     float randRadius = sqrt(nextRandom(rng)) * frame.spatialRadius;
@@ -105,7 +104,7 @@ void rayGen()
                     }
                     bool neighValid;
                     bool neighIsLight;
-                    Surface neighSurface = loadFromGBuffer(unint2 (neighbor), frame, neighValid, neighIsLight);
+                    Surface neighSurface = loadFromGBuffer(uint2 (neighbor), frame, neighValid, neighIsLight);
 
                     if(!neighValid || neighIsLight){
                         continue;
@@ -115,76 +114,66 @@ void rayGen()
                     }
 
         
-                    if(abs(length(s.position - frame.cameraPosition) - length(neighSurface.position - frame.cameraPosition)) > .1 * currDist){
+                    if(abs(length(s.position - frame.cameraPosition) - length(neighSurface.position - frame.cameraPosition)) > (.1 * length(s.position - frame.cameraPosition))){
                         continue;
                     }
 
 
-                    reservoir neighReservoir = pc.reservoirs[neighbor.y * dims.x + neighbor.x];
+                    Reservoir neighReservoir = pc.reservoirs[neighbor.y * dims.x + neighbor.x];
 
-                    if(neighReservoir.M == 0){
-                        continue
+                    if (neighReservoir.M == 0) {
+                        continue;
                     }
-                    LightSample neighlight = lightFromIndex(neighReservoir.lightIndex, neighReservoir.barys, frame.lightCount)
-                    DirectLightSample candidate = evaluateLightSample(s, origin, light)
-                    
-                    target = luminance(candidate.rgb);
-
-                    mergeWeight = target * neighReservoir.W * neighReservoir.M;
+                    LightSample neighLight = lightFromIndex(neighReservoir.lightIndex, neighReservoir.barys, frame.lightCount);
+                    DirectLightSample neighborCandidate = evaluateLightSample(s, origin, neighLight);
+                    float neighborTarget = luminance(neighborCandidate.rgb);
+                    mergeWeight = neighborTarget * neighReservoir.W * neighReservoir.M;
                     weightSum += mergeWeight;
                     resCombined.M += neighReservoir.M;
 
-                    if(mergeWeight > 0){
-                        if (nextRandom(rng) < mergeWeight / weightSum){
-                            resCombined.lightIndex = r.lightIndex;
-                            resCombined.barys = r.barys;
-                            selectedTarget = target;
-                        }
+                    if(mergeWeight > 0 && (nextRandom(rng) < mergeWeight / weightSum)) {
+                        resCombined.lightIndex = neighReservoir.lightIndex;
+                        resCombined.barys = neighReservoir.barys;
+                        selectedTarget = neighborTarget;
                     }
-                    usedPixels[usedPixelCount] = pixel;
+                    usedPixels[usedPixelCount] = neighbor;
                     usedPixelCount++;
                 }
-                if(selectedTarget == 0.0){
-                    resCombined.W = 0.0;
-                    float Z = 0.0;
 
+                // step4
+                if(selectedTarget == 0.0) {
+                    resCombined.W = 0.0;
+                } else {
+                    float Z = 0.0;
                     
                     for(int i = 0; i < usedPixelCount; i++){
                         bool usedPixelValid, usedPixelIsLight;
                         
-                        Surface usedPixelSurface = loadFromGBuffer(unint2 (usedPixeld[i]), frame, usedPixelValid, usedPixelIsLight);
+                        Surface usedPixelSurface = loadFromGBuffer(usedPixels[i], frame, usedPixelValid, usedPixelIsLight);
                         float3 usedPixelOrigin = offsetRayOrigin(usedPixelSurface.position, usedPixelSurface.geometricNormal);
-                        if(luminance(evaluateLightSample(usedPixelSurface, usedPixelOrigin, lightFromIndex(pc.reservoirs[usedPixels[i].y * dims.x + usedPixels[i].x].lightIndex, pc.reservoirs[usedPixels[i].y * dims.x + usedPixels[i].x].barys)).rgb) > 0.0){
+                        if(luminance(evaluateLightSample(usedPixelSurface, usedPixelOrigin, lightFromIndex(resCombined.lightIndex, resCombined.barys, frame.lightCount)).rgb) > 0.0){
                             Z += pc.reservoirs[usedPixels[i].y * dims.x + usedPixels[i].x].M;
                         }
                     }
                     resCombined.W = (Z > 0.0) ? weightSum / (Z * selectedTarget) : 0.0;
                     LightSample selectedLight = lightFromIndex(resCombined.lightIndex, resCombined.barys, frame.lightCount);
-                    DirectLightSample candidate = evaluateLightSample(s, origin, light);
-                    if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
+                    DirectLightSample selectedCandidate = evaluateLightSample(s, origin, selectedLight);
+                    if ((luminance(selectedCandidate.rgb) == 0.0) || (!isVisible(origin, selectedCandidate.direction, selectedCandidate.distance * 0.999))) {
                         color = float3(0.0);
                     } else {
-                        color = candidate.rgb * resCombined.W;
+                        color = selectedCandidate.rgb * resCombined.W;
                     }
                 }
-                else{
-                    color = float3(0.0);
-                }
+                
                 //step5
-                LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
-                DirectLightSample candidate = evaluateLightSample(s, origin, light);
-                if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
+                LightSample finalLight = lightFromIndex(resCombined.lightIndex, resCombined.barys, frame.lightCount);
+                DirectLightSample finalCandidate = evaluateLightSample(s, origin, finalLight);
+                if ((luminance(finalCandidate.rgb) == 0.0) || (!isVisible(origin, finalCandidate.direction, finalCandidate.distance * 0.999))) {
                     color = float3(0.0);
                 } else {
-                    color = candidate.rgb * resCombined.W;
+                    color = finalCandidate.rgb * resCombined.W;
                 }
             }
-            
-            
-            
-
-
-            
 
             // shade own reservoir end
         }
