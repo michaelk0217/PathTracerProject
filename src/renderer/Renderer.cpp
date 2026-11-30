@@ -214,6 +214,8 @@ bool Renderer::writeFrameUniforms(FrameData& f, Scene& scene, Extent2D extent, c
 	u.skyRadiance = scene.skyRadiance;
 	u.debugView = settings.debugView;
 	u.tonemapper = settings.tonemapper;
+	u.spatialNeighbors = settings.spatialNeighbors;
+	u.spatialRadius = settings.spatialRadius;
 	f.uniforms.upload(&u, sizeof(u));
 
 	// ai generated
