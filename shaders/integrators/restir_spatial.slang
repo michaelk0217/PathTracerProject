@@ -53,10 +53,11 @@ void rayGen()
             //ai assited
             // shade own reservoir start
 
-            
+            //step1
             if (frame.lightCount == 0){
                 color = float3(0.0);
             }
+            
             else{
                 Reservoir resCombined;
                 resCombined.lightIndex = 0;
@@ -65,11 +66,11 @@ void rayGen()
                 resCombined.M = 0;
 
                 float weightSum = 0;
-                float selectedTarget = 0;
+                float selectedTarget = 0.0;
 
                 uint2 usedPixels[64];
                 int usedPixelCount = 0;
-
+                //step2
                 float3 origin = offsetRayOrigin(s.position, s.geometricNormal);
                 LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
                 DirectLightSample candidate = evaluateLightSample(s, origin, light);
@@ -88,6 +89,7 @@ void rayGen()
                 }
                 usedPixels[usedPixelCount] = pixel;
                 usedPixelCount++;
+                //step3
                 for (int i = 0; i < frame.spatialNeighbors; i++){
                     float randRadius = sqrt(nextRandom(rng)) * frame.spatialRadius;
                     float randAngle = nextRandom(rng)*2.0 * kPi;
@@ -120,7 +122,7 @@ void rayGen()
 
                     reservoir neighReservoir = pc.reservoirs[neighbor.y * dims.x + neighbor.x];
 
-                    if(r.M <= 0){
+                    if(neighReservoir.M == 0){
                         continue
                     }
                     LightSample neighlight = lightFromIndex(neighReservoir.lightIndex, neighReservoir.barys, frame.lightCount)
@@ -142,8 +144,21 @@ void rayGen()
                     usedPixels[usedPixelCount] = pixel;
                     usedPixelCount++;
                 }
-                if(resCombined.M = 0 && weightSum > 0 && selectedTarget == 0){
-                    resCombined.w = 0;
+                if(selectedTarget == 0.0){
+                    resCombined.W = 0.0;
+                    float Z = 0.0;
+
+                    
+                    for(int i = 0; i < usedPixelCount; i++){
+                        bool usedPixelValid, usedPixelIsLight;
+                        
+                        Surface usedPixelSurface = loadFromGBuffer(unint2 (usedPixeld[i]), frame, usedPixelValid, usedPixelIsLight);
+                        float3 usedPixelOrigin = offsetRayOrigin(usedPixelSurface.position, usedPixelSurface.geometricNormal);
+                        if(luminance(evaluateLightSample(usedPixelSurface, usedPixelOrigin, lightFromIndex(pc.reservoirs[usedPixels[i].y * dims.x + usedPixels[i].x].lightIndex, pc.reservoirs[usedPixels[i].y * dims.x + usedPixels[i].x].barys)).rgb) > 0.0){
+                            Z += pc.reservoirs[usedPixels[i].y * dims.x + usedPixels[i].x].M;
+                        }
+                    }
+                    resCombined.W = (Z > 0.0) ? weightSum / (Z * selectedTarget) : 0.0;
                     LightSample selectedLight = lightFromIndex(resCombined.lightIndex, resCombined.barys, frame.lightCount);
                     DirectLightSample candidate = evaluateLightSample(s, origin, light);
                     if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
@@ -155,7 +170,7 @@ void rayGen()
                 else{
                     color = float3(0.0);
                 }
-                
+                //step5
                 LightSample light = lightFromIndex(r.lightIndex, r.barys, frame.lightCount);
                 DirectLightSample candidate = evaluateLightSample(s, origin, light);
                 if ((luminance(candidate.rgb) == 0.0) || (!isVisible(origin, candidate.direction, candidate.distance * 0.999))) {
