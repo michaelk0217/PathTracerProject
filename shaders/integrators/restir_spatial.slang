@@ -156,13 +156,6 @@ void rayGen()
                         }
                     }
                     resCombined.W = (Z > 0.0) ? weightSum / (Z * selectedTarget) : 0.0;
-                    LightSample selectedLight = lightFromIndex(resCombined.lightIndex, resCombined.barys, frame.lightCount);
-                    DirectLightSample selectedCandidate = evaluateLightSample(s, origin, selectedLight);
-                    if ((luminance(selectedCandidate.rgb) == 0.0) || (!isVisible(origin, selectedCandidate.direction, selectedCandidate.distance * 0.999))) {
-                        color = float3(0.0);
-                    } else {
-                        color = selectedCandidate.rgb * resCombined.W;
-                    }
                 }
                 
                 //step5
