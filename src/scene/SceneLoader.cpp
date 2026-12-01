@@ -1,5 +1,8 @@
 #include "scene/SceneLoader.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/constants.hpp>
+
 #include "core/Assert.h"
 
 namespace pt {
@@ -44,6 +47,46 @@ Mesh makeBox(const char* name, vec3 mn, vec3 mx, u32 material) {
         for (u32 i : f.indices) box.indices.push_back(base + i);
     }
     return box;
+}
+
+// Box resting on the floor: `base` = center of its bottom face, rotated `yawDeg` around Y.
+void addBox(Scene& s, const char* name, vec3 base, vec3 size, float yawDeg, u32 material)
+{
+    const vec3 h = size * 0.5f;
+    const u32 mesh = s.addMesh(makeBox(name, -h, h, material));
+    const mat4 T = glm::translate(mat4(1.0f), base + vec3(0.0f, h.y, 0.0f))
+        * glm::rotate(mat4(1.0f), glm::radians(yawDeg), vec3(0.0f, 1.0f, 0.0f));
+    s.addInstance(mesh, T);
+}
+
+// UV sphere centered at the origin, outward winding (so it works as an emitter too).
+Mesh makeSphere(const char* name, float radius, u32 segments, u32 rings, u32 material)
+{
+    Mesh m;
+    m.name = name;
+    m.materialIndex = material;
+    for (u32 r = 0; r <= rings; ++r) {
+        const float v = float(r) / float(rings);
+        const float theta = v * glm::pi<float>();
+        for (u32 k = 0; k <= segments; ++k) {
+            const float u = float(k) / float(segments);
+            const float phi = u * glm::two_pi<float>();
+            const vec3 n(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
+            m.vertices.push_back({ n * radius, n, { u, v } });
+        }
+    }
+    const u32 stride = segments + 1;
+    for (u32 r = 0; r < rings; ++r)
+        for (u32 k = 0; k < segments; ++k) {
+            const u32 a = r * stride + k, b = a + stride;
+            m.indices.insert(m.indices.end(), { a, a + 1, b,   a + 1, b + 1, b });
+        }
+    return m;
+}
+
+void addSphere(Scene& s, const char* name, vec3 center, float radius, u32 material)
+{
+    s.addInstance(s.addMesh(makeSphere(name, radius, 48, 24, material)), glm::translate(mat4(1.0f), center));
 }
 
 // AI-assisted setup for the square light shared by both test scenes
@@ -117,8 +160,23 @@ Scene makeCornellBox() {
     //add(makeBox("tallBox", { -0.6f, 0.0f, -0.6f }, { -0.1f, 1.2f, -0.1f }, white));
 
     // metal box test
-    const u32 metal = s.addMaterial({ .name = "metal", .baseColor = { 0.95f, 0.93f, 0.88f }, .roughness = 0.3f, .metallic = 1.0f });
-    add(makeBox("tallBox", { -0.6f, 0.0f, -0.6f }, { -0.1f, 1.2f, -0.1f }, metal));
+    // --- materials ---
+    const u32 metal = s.addMaterial({ .name = "metal",  .baseColor = { 0.95f, 0.93f, 0.88f }, .roughness = 0.3f,  .metallic = 1.0f });
+    const u32 gold = s.addMaterial({ .name = "gold",   .baseColor = { 1.00f, 0.77f, 0.34f }, .roughness = 0.2f,  .metallic = 1.0f });
+    const u32 copper = s.addMaterial({ .name = "copper", .baseColor = { 0.95f, 0.64f, 0.54f }, .roughness = 0.5f,  .metallic = 1.0f });
+    const u32 blue = s.addMaterial({ .name = "bluePlastic", .baseColor = { 0.10f, 0.25f, 0.80f }, .roughness = 0.15f });
+
+    // --- objects (classic layout: tall box back-left, short box front-right, both slightly turned) ---
+    addBox(s, "tallBox", { -0.35f, 0.0f, -0.35f }, { 0.55f, 1.2f, 0.55f }, 18.0f, metal);
+    addBox(s, "shortBox", { 0.35f, 0.0f,  0.30f }, { 0.55f, 0.55f, 0.55f }, -18.0f, white);
+    addSphere(s, "goldSphere", { 0.35f, 0.55f + 0.20f, 0.30f }, 0.20f, gold);    // resting on the short box
+    addSphere(s, "blueSphere", { -0.55f, 0.15f, 0.55f }, 0.15f, blue);    // on the floor, front left
+    addSphere(s, "copperSphere", { 0.65f, 0.12f, -0.55f }, 0.12f, copper);  // back right corner
+
+    const u32 glowR = s.addMaterial({ .name = "glowRed",  .baseColor = vec3(0.0f), .emission = { 12.0f, 1.5f, 1.0f } });
+    const u32 glowB = s.addMaterial({ .name = "glowBlue", .baseColor = vec3(0.0f), .emission = { 1.0f, 3.0f, 12.0f } });
+    addSphere(s, "lampRed", { -0.8f, 0.05f,  0.1f }, 0.05f, glowR);
+    addSphere(s, "lampBlue", { 0.8f, 0.05f, -0.1f }, 0.05f, glowB);
 
     s.camera.position = { 0.0f, 1.0f, 3.4f };
     s.camera.yaw = -90.0f;
