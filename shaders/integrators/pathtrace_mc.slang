@@ -77,7 +77,7 @@ float3 sampleEmissiveLights(Surface s, inout uint rng, uint sampleCount, FrameUn
 //         float surfaceCos = max(dot(hit.normal, direction), 0.0);
 //         float lightCos = max(dot(lightNormal, -direction), 0.0);
 
-//         // Eyal's shadow check goes here before adding the sample
+// 
 //         //shadowRay from surface to lightpoint
 //         uint flags = RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER;
 //         ShadowPayload shadowP;
