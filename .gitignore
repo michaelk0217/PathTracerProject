@@ -6,3 +6,4 @@ out/
 *.spv
 CMakeUserPresets.json
 imgui.ini
+assets/scenes/zero_day.glb
