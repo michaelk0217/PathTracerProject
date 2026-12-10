@@ -71,6 +71,11 @@ cmake --build --preset vs2026-release      # or vs2026-debug
  
 Use **RelWithDebInfo** for performance measurements; Debug builds with validation are much slower. Turn vsync off (`RenderSettings::vsync`) before timing.
  
+### Zero Day GLB scene download
+[Google Drive Link](https://drive.google.com/drive/folders/1lZV6Qsr4KVU75eZ5fbwAYbOXfnvKC1jj?usp=sharing)
+
+Place the zero_day.glb file inside assets/scenes folder to load zero day scene within the program.
+
 ---
  
 ## Usage
