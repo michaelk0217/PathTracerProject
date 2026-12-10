@@ -172,7 +172,7 @@ third_party/    tinygltf (+ stb_image)
 ## Assets
  
 - **Sponza** and the Cornell box work out of the box.
-- **Zero Day** is not in the repository (≈360 MB, separate license). Download it from [NVIDIA ORCA](https://developer.nvidia.com/orca/beeple-zero-day), convert the FBX to glTF in Blender (glTF Binary, no Draco compression, textures as PNG), and save it as `assets/scenes/zero_day.glb`. That path is git-ignored.
+- **Zero Day** is not in the repository (≈360 MB, separate license). Download it from [NVIDIA ORCA](https://developer.nvidia.com/orca/beeple-zero-day), convert the FBX to glTF in Blender (glTF Binary, no Draco compression, textures as PNG), and save it as `assets/scenes/zero_day.glb`. That path is git-ignored. You may also download the glb file through [Google Drive link](https://drive.google.com/drive/folders/1lZV6Qsr4KVU75eZ5fbwAYbOXfnvKC1jj?usp=sharing).
  
 ---
  
